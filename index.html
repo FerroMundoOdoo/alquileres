@@ -255,6 +255,7 @@ function num(s){
 /* ---------- estado ---------- */
 var M={alquileres:new Map(),pagos:new Map()};
 var S={tab:'cobros',month:nowYM(),loadedA:false,loadedP:false,persist:false,canWrite:true,error:''};
+if(/[#&]ver=/.test(location.hash||'')||(function(){try{return !!localStorage.getItem('alquileres-ver-clave')}catch(e){return false}})())S.canWrite=false;
 var sheet=null;
 var db=null;
 var armed=null;
@@ -382,7 +383,16 @@ function mandarRecibo(a,p){
 }
 
 /* ---------- guardado ---------- */
-var KEY='alquileres-v1';
+/* Modo "solo ver": se activa con el link #ver=<código>. Guarda aparte (alquileres-ver) para no
+   mezclarse nunca con lo que se cargue a mano en este celular, y nunca manda nada a la planilla. */
+var VER=(function(){
+  try{
+    var m=/[#&]ver=([^&]+)/.exec(location.hash||'');
+    if(m){var c=decodeURIComponent(m[1]).trim();if(c)localStorage.setItem('alquileres-ver-clave',c);history.replaceState(null,'',location.pathname+location.search)}
+    return localStorage.getItem('alquileres-ver-clave')||'';
+  }catch(e){return ''}
+})();
+var KEY=VER?'alquileres-ver':'alquileres-v1';
 var RESP_URL='https://script.google.com/macros/s/AKfycbyN966fyghZRV2HpjpkCj2rV8v9HFKK5Gyc2qgl_Lvubs-qV19P9CqHDDFD9fIT9p7V/exec';
 var AVISO_DIAS=10;
 function lsg(k){try{return localStorage.getItem(KEY+'-'+k)||''}catch(e){return ''}}
@@ -392,6 +402,7 @@ function marcarPendiente(){rev++;lss('pendiente','1');clearTimeout(marcarPendien
 function dump(){var o={app:'alquileres',version:1,guardado:new Date().toISOString(),propietario:propietario(),alquileres:{},pagos:{}};
   ['alquileres','pagos'].forEach(function(c){M[c].forEach(function(v,k){o[c][k]=strip(v)})});return o}
 function saveAll(){
+  if(VER){toast('En modo solo ver no se puede modificar.');return false}
   try{localStorage.setItem(KEY,JSON.stringify(dump()));localStorage.setItem(KEY+'-cambios',String(Number(localStorage.getItem(KEY+'-cambios')||0)+1));marcarPendiente();return true}
   catch(e){toast('No se pudo guardar en el celular.');return false}
 }
@@ -547,6 +558,7 @@ function renderMain(){
   if(S.error)html+='<div class="strips"><div class="strip bad">No se pudieron leer los datos guardados. Cerrá y volvé a abrir la página.</div></div>';
   var ej=alqList().some(function(a){return a.ejemplo});
   if(ej&&S.canWrite&&S.tab!=='cobros')html+='<div class="strips"><div class="strip info"><span>Hay datos de ejemplo cargados para que veas cómo funciona.</span><button class="btn sm" data-act="borrar-ej">Borrar ejemplos</button></div></div>';
+  if(VER)html+=verStrip();
   if(S.tab!=='ajustes')html+=alertas().map(alertaHTML).join('');
   if(S.tab==='cobros')html+=viewCobros(ej);
   else if(S.tab==='ajustes')html+=viewAjustes();
@@ -672,6 +684,7 @@ function backupHTML(){
 }
 function viewContratos(){
   var all=alqList();
+  if(VER&&!all.length)return '<div class="empty"><h3>Todavía no hay datos</h3><p>Cuando la app principal tenga alquileres cargados van a aparecer acá.</p></div>'+verHTML();
   if(!all.length)return vacio()+propHTML()+respaldoHTML()+backupHTML();
   var ej=all.some(function(a){return a.ejemplo});
   return '<div class="list">'+all.map(function(a){
@@ -681,7 +694,7 @@ function viewContratos(){
       '<div class="ract">'+(ms.length?'<span class="pill bad">Debe '+plural(ms.length,'mes','meses')+'</span>':'<span class="pill ok">Al día</span>')+
       (ajusteUrgente(x)?'<span class="pill '+ajusteTono(x)+'">Ajuste: '+ajusteTexto(x).toLowerCase()+'</span>':'')+
       (fi&&fi.tono!=='neutral'?'<span class="pill '+fi.tono+'">'+fi.txt+'</span>':'')+'</div></div></article>';
-  }).join('')+'</div>'+propHTML()+respaldoHTML()+backupHTML();
+  }).join('')+'</div>'+(VER?verHTML():propHTML()+respaldoHTML()+backupHTML());
 }
 
 /* ---------- hojas ---------- */
@@ -717,7 +730,7 @@ function hojaPago(a){
     (!p&&!waNum(a.telefono)?'<p class="fnote">Cargá el teléfono del inquilino en el contrato para poder mandarle el recibo por WhatsApp.</p>':'')+
     (p?'<p class="fnote">Recibo Nº '+nroRecibo(p.recibo)+'</p>':'')+
     (S.canWrite?'<div class="actions"><button class="btn primary" type="submit">'+(p?'Guardar cambios':'Guardar pago')+'</button><button class="btn" type="button" data-act="cerrar">'+(p?'Cerrar':'Cancelar')+'</button></div>'+
-    (p&&waNum(a.telefono)?'<div class="actions"><button class="btn block" type="button" data-act="recibo">Mandar recibo por WhatsApp</button></div>':'')+
+    (p&&waNum(a.telefono)&&!VER?'<div class="actions"><button class="btn block" type="button" data-act="recibo">Mandar recibo por WhatsApp</button></div>':'')+
     (p?'<div class="actions"><button class="btn danger block" type="button" data-act="deshacer">'+(armed==='deshacer'?'Tocá de nuevo para deshacer el pago':'Deshacer este pago')+'</button></div>':''):'<div class="actions"><button class="btn" type="button" data-act="cerrar">Cerrar</button></div>')+
     '</form>';
 }
@@ -806,11 +819,11 @@ function hojaDetalle(a){
     '<dt>Ajuste</dt><dd>'+esc(cadaTxt(a))+' · '+esc(tipoTxt(a))+'</dd>'+
     '<dt>Próxima actualización</dt><dd>'+(a.proxAct?fmtDate(a.proxAct)+' <span class="pill '+ajusteTono(x)+'">'+ajusteTexto(x)+'</span>':'Sin cargar')+'</dd>'+
     (fi?'<dt>Contrato</dt><dd>'+esc(fi.txt)+'</dd>':'')+'</dl>'+
-    '<h2 class="sec"><span>Pagos, últimos meses</span></h2><div class="mgrid">'+chips+'</div><p class="fnote">Tocá un mes para registrar o revisar el pago. En rojo, los vencidos sin pagar.</p>'+
+    '<h2 class="sec"><span>Pagos, últimos meses</span></h2><div class="mgrid">'+chips+'</div><p class="fnote">'+(VER?'Tocá un mes para ver el pago.':'Tocá un mes para registrar o revisar el pago.')+' En rojo, los vencidos sin pagar.</p>'+
     '<h2 class="sec"><span>Historial de precios</span></h2><ul class="hist">'+hl+'</ul>'+
     (a.notas?'<h2 class="sec"><span>Notas</span></h2><p style="margin:0;white-space:pre-wrap;overflow-wrap:anywhere">'+esc(a.notas)+'</p>':'')+
     '<div class="actions">'+(S.canWrite?'<button class="btn primary" data-act="ajustar" data-id="'+esc(a.id)+'">Actualizar precio</button><button class="btn" data-act="editar" data-id="'+esc(a.id)+'">Editar contrato</button>':'')+
-    (wa?'<a class="btn" href="'+wa+'" target="_blank" rel="noopener">Avisar por WhatsApp</a>':'')+
+    (wa&&!VER?'<a class="btn" href="'+wa+'" target="_blank" rel="noopener">Avisar por WhatsApp</a>':'')+
     '<button class="btn" data-act="cerrar">Cerrar</button></div>';
 }
 
@@ -840,6 +853,12 @@ document.addEventListener('click',function(e){
   else if(act==='borrar-ej')borrarEjemplos();
   else if(act==='backup')guardarCopia();
   else if(act==='prox-sug'){$('#c-prox').value=t.dataset.fecha;$('#c-prox').dataset.dirty='1';proxNota()}
+  else if(act==='ver-actualizar')verTraer(true);
+  else if(act==='ver-salir'){
+    if(armed!=='versalir'){armed='versalir';render();setTimeout(function(){if(armed==='versalir'){armed=null;if(!sheet)render()}},5000);return}
+    try{['alquileres-ver','alquileres-ver-clave','alquileres-ver-propietario','alquileres-ver-vertraido','alquileres-ver-vercargado','alquileres-ver-vermal'].forEach(function(k){localStorage.removeItem(k)})}catch(e){}
+    location.replace(location.pathname);
+  }
   else if(act==='resp-activar')activarRespaldo($('#c-clave').value);
   else if(act==='resp-ahora'){
     if(lsg('conflicto')){
@@ -977,6 +996,7 @@ function respEstado(){
 }
 function pintarEstado(){var el=$('#resp-estado');if(el)el.textContent=respEstado()}
 async function sync(manual){
+  if(VER)return false;
   manual=manual===true;
   var clave=lsg('clave');
   if(!clave||lsg('clavemal')){if(manual)toast('Primero cargá el código de respaldo.');return false}
@@ -1046,6 +1066,43 @@ function respaldoHTML(){
   return h+'</article>';
 }
 
+/* ---------- modo solo ver ---------- */
+var verCargando=false;
+async function verTraer(manual){
+  if(!VER||verCargando)return;
+  verCargando=true;pintarVer();
+  try{
+    var j=await pedirRespaldo(VER);
+    if(j&&j.ok){
+      var d=j.datos||{};
+      loadObj(d);
+      try{localStorage.setItem(KEY,JSON.stringify({alquileres:d.alquileres||{},pagos:d.pagos||{}}));if(d.propietario)localStorage.setItem(KEY+'-propietario',d.propietario)}catch(e){}
+      lss('vertraido',new Date().toISOString());lss('vercargado',d.guardado||'');lss('vermal','');
+      if(manual)toast('Actualizado');
+    }else if(j&&j.error==='clave'){lss('vermal','1');if(manual)toast('El código no es correcto.')}
+    else if(manual)toast('No se pudo actualizar.');
+  }catch(e){if(manual)toast('Sin conexión. Se muestra lo último que se trajo.')}
+  verCargando=false;
+  if(sheet&&sheet.type!=='detalle')pintarVer();else render();
+}
+function verEstado(){
+  if(lsg('vermal'))return 'El código no es correcto. Pedí el link de nuevo.';
+  if(verCargando)return 'Actualizando…';
+  var c=lsg('vercargado'),t=lsg('vertraido');
+  if(!t)return 'Todavía no se pudo traer nada. Hace falta internet.';
+  return (c?'Último cambio de la app: '+fmtFechaHora(c)+'. ':'')+'Revisado: '+fmtFechaHora(t)+'.';
+}
+function pintarVer(){var el=$('#ver-estado');if(el)el.textContent=verEstado()}
+function verStrip(){
+  return '<div class="strips"><div class="strip info"><span><b>Solo ver</b> · lo que carga la app principal. <span id="ver-estado">'+esc(verEstado())+'</span></span>'+
+    '<button class="btn sm" data-act="ver-actualizar">Actualizar</button></div></div>';
+}
+function verHTML(){
+  return '<h2 class="sec"><span>Modo solo ver</span></h2><article class="card">'+
+    '<p class="hint" style="margin:0">Este celular muestra lo que se carga en la app principal. Se actualiza solo al abrirla y cada 5 minutos. Desde acá no se puede cambiar nada.</p>'+
+    '<div class="actions" style="margin-top:4px"><button class="btn danger" data-act="ver-salir">'+(armed==='versalir'?'Tocá de nuevo para salir':'Salir del modo solo ver')+'</button></div></article>';
+}
+
 /* ---------- copia de seguridad ---------- */
 async function guardarCopia(){
   var txt=JSON.stringify(dump(),null,1),nombre='alquileres-copia-'+todayISO()+'.json';
@@ -1083,6 +1140,7 @@ try{loadObj(JSON.parse(localStorage.getItem(KEY)||'null'))}catch(e){loadObj(null
 S.loadedA=S.loadedP=true;
 render();
 function leerLink(){
+  if(VER)return;
   var m=/[#&]clave=([^&]+)/.exec(location.hash||'');
   if(!m)return;
   var c='';try{c=decodeURIComponent(m[1])}catch(e){}
@@ -1091,6 +1149,14 @@ function leerLink(){
 }
 leerLink();
 window.addEventListener('hashchange',leerLink);
+/* si llega el link de solo ver con la app ya abierta, se recarga para entrar en ese modo */
+window.addEventListener('hashchange',function(){if(/[#&]ver=/.test(location.hash||''))location.reload()});
+if(VER){
+  verTraer(false);
+  setInterval(function(){if(document.visibilityState==='visible')verTraer(false)},5*60000);
+  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'){var t=lsg('vertraido');if(!t||Date.now()-new Date(t).getTime()>30000)verTraer(false)}});
+  window.addEventListener('online',function(){verTraer(false)});
+}
 if(lsg('pendiente'))setTimeout(sync,2500);
 window.addEventListener('online',function(){if(lsg('pendiente'))sync()});
 var diaVisto=todayISO();
