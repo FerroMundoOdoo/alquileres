@@ -105,6 +105,12 @@ h1{margin:4px 0 0;font:400 33px/1.08 var(--f-display);letter-spacing:.005em;text
 .strip.warn{background:var(--warn-bg);color:var(--warn)}
 .strip.info{background:var(--surface-2);color:var(--ink);font-weight:400}
 .strip svg{width:16px;height:16px;flex-shrink:0}
+.alerta{display:flex;flex-direction:column;gap:8px;padding:16px;border-radius:18px;margin-bottom:14px;background:#F5B63A;color:#2B1B00;border:2px solid #B87400;box-shadow:var(--shadow)}
+.alerta.bad{background:#C7362C;color:#fff;border-color:#8F2019}
+.alerta h2{margin:0;font:400 22px/1.15 var(--f-display);overflow-wrap:anywhere}
+.alerta p{margin:0;font-size:15px;font-weight:600}
+.alerta p.sub{font-weight:500}
+.alerta .btn{align-self:flex-start;margin-top:4px;color:#1A2B2E;background:#fff;border-color:rgba(0,0,0,.25);box-shadow:0 3px 0 rgba(0,0,0,.25)}
 .top + main{display:block;padding-top:14px}
 
 /* Filas y tarjetas */
@@ -296,6 +302,19 @@ function ajusteTexto(x){
 }
 function ajusteTono(x){return x.k==='atrasado'?'bad':(x.k==='hoy'||x.k==='pronto')?'warn':'neutral'}
 function ajusteUrgente(x){return x.k==='atrasado'||x.k==='hoy'||x.k==='pronto'}
+function vigente(a){return !a.fin||daysBetween(todayISO(),a.fin)>=0}
+function alertas(){
+  return alqList().filter(function(a){return a.proxAct&&vigente(a)&&daysBetween(todayISO(),a.proxAct)<=AVISO_DIAS})
+    .sort(function(a,b){return a.proxAct.localeCompare(b.proxAct)});
+}
+function alertaHTML(a){
+  var d=daysBetween(todayISO(),a.proxAct),act=montoActual(a);
+  var cuando=d<0?('Atrasada '+plural(-d,'día','días')):d===0?'Es hoy':d===1?'Es mañana':('Faltan '+d+' días');
+  return '<section class="alerta'+(d<=0?' bad':'')+'" role="alert"><h2>Actualizar el alquiler de '+esc(a.inquilino)+'</h2>'+
+    '<p>'+cuando+' · '+fmtDate(a.proxAct)+(a.local?' · '+esc(a.local):'')+'</p>'+
+    '<p class="sub">Paga ahora '+fmt(act)+((a.tipoAjuste==='fijo'&&a.pct)?(' · con '+a.pct+'% pasa a '+fmt(act*(1+a.pct/100))):'')+'</p>'+
+    (S.canWrite?'<button class="btn" data-act="ajustar" data-id="'+esc(a.id)+'">Actualizar precio</button>':'')+'</section>';
+}
 function finInfo(a){
   if(!a.fin)return null;
   var d=daysBetween(todayISO(),a.fin);
@@ -339,10 +358,16 @@ function mandarRecibo(a,p){
 
 /* ---------- guardado ---------- */
 var KEY='alquileres-v1';
+var RESP_URL='https://script.google.com/macros/s/AKfycbyN966fyghZRV2HpjpkCj2rV8v9HFKK5Gyc2qgl_Lvubs-qV19P9CqHDDFD9fIT9p7V/exec';
+var AVISO_DIAS=10;
+function lsg(k){try{return localStorage.getItem(KEY+'-'+k)||''}catch(e){return ''}}
+function lss(k,v){try{if(v===''||v==null)localStorage.removeItem(KEY+'-'+k);else localStorage.setItem(KEY+'-'+k,String(v))}catch(e){}}
+var rev=0,syncing=false,syncAgain=false;
+function marcarPendiente(){rev++;lss('pendiente','1');clearTimeout(marcarPendiente.t);marcarPendiente.t=setTimeout(sync,1500);pintarEstado()}
 function dump(){var o={app:'alquileres',version:1,guardado:new Date().toISOString(),propietario:propietario(),alquileres:{},pagos:{}};
   ['alquileres','pagos'].forEach(function(c){M[c].forEach(function(v,k){o[c][k]=strip(v)})});return o}
 function saveAll(){
-  try{localStorage.setItem(KEY,JSON.stringify(dump()));localStorage.setItem(KEY+'-cambios',String(Number(localStorage.getItem(KEY+'-cambios')||0)+1));return true}
+  try{localStorage.setItem(KEY,JSON.stringify(dump()));localStorage.setItem(KEY+'-cambios',String(Number(localStorage.getItem(KEY+'-cambios')||0)+1));marcarPendiente();return true}
   catch(e){toast('No se pudo guardar en el celular.');return false}
 }
 function loadObj(o){
@@ -472,6 +497,7 @@ function renderMain(){
   if(S.error)html+='<div class="strips"><div class="strip bad">No se pudieron leer los datos guardados. Cerrá y volvé a abrir la página.</div></div>';
   var ej=alqList().some(function(a){return a.ejemplo});
   if(ej&&S.canWrite&&S.tab!=='cobros')html+='<div class="strips"><div class="strip info"><span>Hay datos de ejemplo cargados para que veas cómo funciona.</span><button class="btn sm" data-act="borrar-ej">Borrar ejemplos</button></div></div>';
+  if(S.tab!=='ajustes')html+=alertas().map(alertaHTML).join('');
   if(S.tab==='cobros')html+=viewCobros(ej);
   else if(S.tab==='ajustes')html+=viewAjustes();
   else html+=viewContratos();
@@ -547,7 +573,7 @@ function viewAjustes(){
   all.forEach(function(a){var x=ajuste(a);if(x.k==='none')sin.push(a);else if(ajusteUrgente(x))urg.push(a);else luego.push(a)});
   var byDate=function(a,b){return a.proxAct.localeCompare(b.proxAct)};
   urg.sort(byDate);luego.sort(byDate);
-  var html='<p class="hint">Se avisa desde 30 días antes de la fecha de actualización de cada contrato.</p>';
+  var html='<p class="hint">Acá aparecen desde 30 días antes. Cuando faltan 10 días sale el cartel grande en las otras pantallas y el aviso en el calendario.</p>';
   if(urg.length)html+='<h2 class="sec"><span>Para actualizar</span><span>'+urg.length+'</span></h2><div class="list">'+urg.map(cardAjuste).join('')+'</div>';
   else html+='<div class="strips"><div class="strip info">No hay actualizaciones de precio para hacer en los próximos 30 días.</div></div>';
   if(luego.length)html+='<h2 class="sec"><span>Más adelante</span><span>'+luego.length+'</span></h2><div class="list">'+luego.map(cardAjuste).join('')+'</div>';
@@ -580,16 +606,17 @@ function propHTML(){
 }
 function backupHTML(){
   var c=Number(localStorage.getItem(KEY+'-cambios')||0),u=localStorage.getItem(KEY+'-ultimacopia');
-  var aviso=c>=10?'<div class="strip warn">Hiciste '+c+' cambios desde la última copia. Conviene guardar una.</div>':'';
-  return '<h2 class="sec"><span>Copia de seguridad</span></h2><article class="card">'+aviso+
-    '<p class="hint" style="margin:0">Los datos quedan guardados solo en este celular. Guardá una copia de vez en cuando y mandala por WhatsApp o mail: si se pierde o cambia el teléfono, con esa copia se recupera todo.</p>'+
+  var auto=lsg('clave')&&!lsg('clavemal');
+  var aviso=(c>=10&&!auto)?'<div class="strip warn">Hiciste '+c+' cambios desde la última copia. Conviene guardar una.</div>':'';
+  return '<h2 class="sec"><span>Copia de seguridad a mano</span></h2><article class="card">'+aviso+
+    '<p class="hint" style="margin:0">'+(auto?'Además del respaldo automático, se puede guardar una copia en un archivo y mandarla por WhatsApp o mail.':'Los datos quedan guardados solo en este celular. Guardá una copia de vez en cuando y mandala por WhatsApp o mail: si se pierde o cambia el teléfono, con esa copia se recupera todo.')+'</p>'+
     '<p class="fnote" style="margin:0">'+(u?'Última copia: '+fmtDate(u):'Todavía no se guardó ninguna copia.')+'</p>'+
     '<div class="actions" style="margin-top:4px"><button class="btn primary" data-act="backup">Guardar copia</button><button class="btn" data-act="restaurar">Recuperar copia</button></div>'+
     '<input type="file" id="f-rest" accept=".json,application/json" hidden></article>';
 }
 function viewContratos(){
   var all=alqList();
-  if(!all.length)return vacio()+propHTML()+backupHTML();
+  if(!all.length)return vacio()+propHTML()+respaldoHTML()+backupHTML();
   var ej=all.some(function(a){return a.ejemplo});
   return '<div class="list">'+all.map(function(a){
     var fi=finInfo(a),ms=mesesAdeudados(a),x=ajuste(a);
@@ -598,7 +625,7 @@ function viewContratos(){
       '<div class="ract">'+(ms.length?'<span class="pill bad">Debe '+plural(ms.length,'mes','meses')+'</span>':'<span class="pill ok">Al día</span>')+
       (ajusteUrgente(x)?'<span class="pill '+ajusteTono(x)+'">Ajuste: '+ajusteTexto(x).toLowerCase()+'</span>':'')+
       (fi&&fi.tono!=='neutral'?'<span class="pill '+fi.tono+'">'+fi.txt+'</span>':'')+'</div></div></article>';
-  }).join('')+'</div>'+propHTML()+backupHTML();
+  }).join('')+'</div>'+propHTML()+respaldoHTML()+backupHTML();
 }
 
 /* ---------- hojas ---------- */
@@ -712,7 +739,7 @@ function hojaDetalle(a){
 }
 
 /* ---------- acciones ---------- */
-function toast(m){var el=$('#toast');el.textContent=m;el.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(function(){el.hidden=true},2800)}
+function toast(m,ms){var el=$('#toast');el.textContent=m;el.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(function(){el.hidden=true},ms||2800)}
 function backToDetalle(){return sheet&&sheet.type==='detalle'?sheet:(sheet&&sheet.back)||null}
 
 document.addEventListener('click',function(e){
@@ -736,8 +763,17 @@ document.addEventListener('click',function(e){
   else if(act==='borrar-alq')borrarAlq(t);
   else if(act==='borrar-ej')borrarEjemplos();
   else if(act==='backup')guardarCopia();
+  else if(act==='resp-activar')activarRespaldo($('#c-clave').value);
+  else if(act==='resp-ahora'){
+    if(lsg('conflicto')){
+      if(armed!=='respforce'){armed='respforce';t.textContent='Tocá de nuevo: reemplaza lo de la planilla';setTimeout(function(){if(armed==='respforce'){armed=null;if(t.isConnected)t.textContent='Respaldar ahora'}},5000);return}
+      armed=null;lss('conflicto','');lss('pendiente','1');
+    }
+    sync(true);
+  }
+  else if(act==='resp-recuperar')recuperarPlanilla(t);
   else if(act==='recibo'){var ra=M.alquileres.get(sheet.id),rp=pagoDe(sheet.id,sheet.ym);if(ra&&rp)mandarRecibo(ra,rp)}
-  else if(act==='prop-guardar'){try{localStorage.setItem(KEY+'-propietario',$('#c-prop').value.trim())}catch(e){}toast('Guardado');render()}
+  else if(act==='prop-guardar'){try{localStorage.setItem(KEY+'-propietario',$('#c-prop').value.trim())}catch(e){}marcarPendiente();toast('Guardado');render()}
   else if(act==='restaurar')$('#f-rest').click();
 });
 document.addEventListener('keydown',function(e){if(e.key==='Escape'&&sheet)closeSheet()});
@@ -853,6 +889,86 @@ async function borrarEjemplos(){
   toast('Ejemplos borrados');
 }
 
+/* ---------- respaldo automático en la planilla ---------- */
+function fmtFechaHora(s){var d=new Date(s);return fmtDate(iso(d))+', '+pad(d.getHours())+':'+pad(d.getMinutes())}
+function respEstado(){
+  if(lsg('clavemal'))return 'El código de respaldo no coincide. Volvé a cargarlo.';
+  if(lsg('conflicto'))return 'En la planilla hay un respaldo anterior. Tocá «Recuperar desde la planilla» para traerlo, o «Respaldar ahora» para reemplazarlo por lo de este celular.';
+  if(lsg('pendiente'))return (M.alquileres.size||M.pagos.size||lsg('ultsync'))?'Hay cambios sin respaldar. Se mandan solos cuando haya internet.':'Todavía no hay nada cargado para respaldar.';
+  var u=lsg('ultsync');
+  return u?('Último respaldo: '+fmtFechaHora(u)):'Todavía no se mandó ningún respaldo.';
+}
+function pintarEstado(){var el=$('#resp-estado');if(el)el.textContent=respEstado()}
+async function sync(manual){
+  manual=manual===true;
+  var clave=lsg('clave');
+  if(!clave||lsg('clavemal')){if(manual)toast('Primero cargá el código de respaldo.');return false}
+  if(lsg('conflicto')){if(manual)toast('Elegí primero: recuperar o reemplazar el respaldo.');return false}
+  if(syncing){syncAgain=true;return false}
+  if(!M.alquileres.size&&!M.pagos.size&&!lsg('ultsync')){if(manual)toast('Todavía no hay nada cargado para respaldar.');return false}
+  syncing=true;var r0=rev,ok=false;
+  try{
+    var r=await fetch(RESP_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({clave:clave,datos:dump()})});
+    var j=await r.json();
+    if(j&&j.ok){ok=true;if(r0===rev)lss('pendiente','');lss('ultsync',new Date().toISOString());if(manual)toast('Respaldo guardado')}
+    else if(j&&j.error==='clave'){lss('clavemal','1');if(manual)toast('El código de respaldo no es correcto.');else if(S.tab==='contratos'&&!sheet)render()}
+    else if(manual)toast('No se pudo respaldar. Probá de nuevo.');
+  }catch(e){if(manual)toast('Sin conexión. Se respalda solo cuando vuelva internet.')}
+  syncing=false;
+  if(syncAgain){syncAgain=false;setTimeout(sync,500)}
+  pintarEstado();
+  return ok;
+}
+async function pedirRespaldo(clave){
+  var r=await fetch(RESP_URL+'?accion=recuperar&clave='+encodeURIComponent(clave));
+  return r.json();
+}
+async function activarRespaldo(clave){
+  clave=String(clave||'').trim();
+  if(!clave){toast('Escribí el código de respaldo.');return}
+  toast('Comprobando el código…');
+  var j;
+  try{j=await pedirRespaldo(clave)}catch(e){toast('Sin conexión. Probá de nuevo con internet.');return}
+  if(!j||!j.ok){toast(j&&j.error==='clave'?'El código de respaldo no es correcto.':'No se pudo activar el respaldo.');return}
+  lss('clave',clave);lss('clavemal','');
+  var n=(j.datos&&j.datos.alquileres)?Object.keys(j.datos.alquileres).length:0;
+  if(n&&!lsg('ultsync')){lss('conflicto','1');toast('Respaldo activado. En la planilla ya hay '+plural(n,'alquiler guardado','alquileres guardados')+'.',6000)}
+  else{toast('Respaldo automático activado');marcarPendiente()}
+  render();
+}
+async function recuperarPlanilla(btn){
+  var clave=lsg('clave');
+  if(!clave){toast('Primero cargá el código de respaldo.');return}
+  if(M.alquileres.size&&armed!=='recplan'){
+    armed='recplan';btn.textContent='Tocá de nuevo: reemplaza lo de este celular';
+    setTimeout(function(){if(armed==='recplan'){armed=null;if(btn.isConnected)btn.textContent='Recuperar desde la planilla'}},5000);return;
+  }
+  armed=null;toast('Buscando el respaldo…');
+  var j;
+  try{j=await pedirRespaldo(clave)}catch(e){toast('Sin conexión. Probá de nuevo con internet.');return}
+  if(!j||!j.ok){toast(j&&j.error==='clave'?'El código de respaldo no es correcto.':'No se pudo recuperar.');return}
+  var d=j.datos;
+  if(!d||!d.alquileres||!Object.keys(d.alquileres).length){toast('La planilla todavía no tiene datos.');return}
+  loadObj(d);if(d.propietario)lss('propietario',d.propietario);
+  try{localStorage.setItem(KEY,JSON.stringify(dump()))}catch(e){}
+  clearTimeout(marcarPendiente.t);lss('conflicto','');lss('pendiente','');lss('ultsync',new Date().toISOString());
+  toast('Recuperados '+plural(M.alquileres.size,'alquiler','alquileres'));render();
+}
+function respaldoHTML(){
+  var h='<h2 class="sec"><span>Respaldo automático</span></h2><article class="card">';
+  if(!lsg('clave')||lsg('clavemal')){
+    h+=(lsg('clavemal')?'<div class="strip bad">El código de respaldo no coincide. Cargalo de nuevo.</div>':'')+
+      '<p class="hint" style="margin:0">Con el código de respaldo, cada cambio se guarda solo en una planilla de Google. Si se pierde el celular, se recupera todo.</p>'+
+      '<label for="c-clave" style="margin-top:0">Código de respaldo</label><input id="c-clave" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">'+
+      '<div class="actions" style="margin-top:6px"><button class="btn primary" data-act="resp-activar">Activar respaldo</button></div>';
+  }else{
+    h+='<p class="hint" style="margin:0">Cada cambio se guarda solo en la planilla de Google. De ahí salen también los avisos del calendario.</p>'+
+      '<p class="fnote" id="resp-estado" style="margin:0">'+esc(respEstado())+'</p>'+
+      '<div class="actions" style="margin-top:4px"><button class="btn primary" data-act="resp-ahora">Respaldar ahora</button><button class="btn" data-act="resp-recuperar">Recuperar desde la planilla</button></div>';
+  }
+  return h+'</article>';
+}
+
 /* ---------- copia de seguridad ---------- */
 async function guardarCopia(){
   var txt=JSON.stringify(dump(),null,1),nombre='alquileres-copia-'+todayISO()+'.json';
@@ -889,6 +1005,23 @@ try{var t='__p';localStorage.setItem(t,t);localStorage.removeItem(t);S.persist=t
 try{loadObj(JSON.parse(localStorage.getItem(KEY)||'null'))}catch(e){loadObj(null)}
 S.loadedA=S.loadedP=true;
 render();
+function leerLink(){
+  var m=/[#&]clave=([^&]+)/.exec(location.hash||'');
+  if(!m)return;
+  var c='';try{c=decodeURIComponent(m[1])}catch(e){}
+  try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
+  if(c&&(c!==lsg('clave')||lsg('clavemal')))setTimeout(function(){activarRespaldo(c)},700);
+}
+leerLink();
+window.addEventListener('hashchange',leerLink);
+if(lsg('pendiente'))setTimeout(sync,2500);
+window.addEventListener('online',function(){if(lsg('pendiente'))sync()});
+var diaVisto=todayISO();
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState!=='visible')return;
+  if(lsg('pendiente'))sync();
+  if(todayISO()!==diaVisto){diaVisto=todayISO();if(!sheet)render()}
+});
 if('serviceWorker' in navigator&&location.protocol==='https:'){try{navigator.serviceWorker.register('sw.js')}catch(e){}}
 })();
 </script>
