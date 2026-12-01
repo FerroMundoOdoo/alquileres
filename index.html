@@ -322,11 +322,36 @@ function finInfo(a){
   if(d<=90)return {tono:'warn',txt:'El contrato termina en '+plural(d,'día','días')};
   return {tono:'neutral',txt:'Contrato hasta '+fmtDate(a.fin)};
 }
+function proxDesde(base,n){var r=addMonthsISO(base,n),i=0;while(daysBetween(todayISO(),r)<=0&&i++<240)r=addMonthsISO(r,n);return r}
 function nextProx(a){
-  var n=a.cadaMeses||12,r=addMonthsISO(a.proxAct||todayISO(),n),i=0;
-  while(daysBetween(todayISO(),r)<=0&&i++<60)r=addMonthsISO(r,n);
+  var n=a.cadaMeses||12;
+  /* si a la fecha pactada todavía le falta más de un mes, este cambio no es "la" actualización: la fecha se queda */
+  if(isDate(a.proxAct)&&daysBetween(todayISO(),a.proxAct)>31)return proxAlineada(a.proxAct,n);
+  return proxDesde(a.proxAct||todayISO(),n);
+}
+/* la fecha más cercana por venir, respetando el día pactado y la frecuencia */
+function proxAlineada(fecha,n){
+  var r=fecha,i=0;
+  while(daysBetween(todayISO(),addMonthsISO(r,-n))>0&&i++<240)r=addMonthsISO(r,-n);
+  if(daysBetween(todayISO(),r)<=0)r=proxDesde(r,n);
   return r;
 }
+function proxSugerida(n,inicio,desde,a){
+  if(isDate(inicio))return proxDesde(inicio,n);
+  if(a&&isDate(a.proxAct))return proxAlineada(a.proxAct,n);
+  if(isYM(desde))return proxDesde(desde+'-01',n);
+  return '';
+}
+function faltaTxt(f){
+  if(!isDate(f))return '';
+  var d=daysBetween(todayISO(),f);
+  if(d<0)return 'Ya pasó hace '+plural(-d,'día','días');
+  if(d===0)return 'Es hoy';
+  if(d<=45)return 'Faltan '+plural(d,'día','días');
+  return 'Faltan unos '+Math.round(d/30.4)+' meses';
+}
+function lejos(f,n){return isDate(f)&&n>0&&daysBetween(todayISO(),f)>Math.round(n*30.5)+16}
+function desfasada(a){return vigente(a)&&lejos(a.proxAct,a.cadaMeses)}
 function tipoTxt(a){
   if(a.tipoAjuste==='fijo')return a.pct?('Porcentaje fijo ('+a.pct+'%)'):'Porcentaje fijo';
   if(a.tipoAjuste==='indice')return 'Índice (IPC, ICL u otro)';
@@ -483,7 +508,7 @@ function renderTop(){
 
 function renderNav(){
   var alqs=alqList(),venc=0,ajs=0;
-  alqs.forEach(function(a){if(mesesAdeudados(a).length)venc++;if(ajusteUrgente(ajuste(a)))ajs++});
+  alqs.forEach(function(a){if(mesesAdeudados(a).length)venc++;if(ajusteUrgente(ajuste(a))||desfasada(a))ajs++});
   function tab(k,txt,n,cls){
     return '<button class="tab" data-act="tab" data-tab="'+k+'"'+(S.tab===k?' aria-current="page"':'')+'>'+IC[k]+'<span>'+txt+'</span>'+(n?'<span class="badge '+cls+'">'+n+'</span>':'')+'</button>';
   }
@@ -535,6 +560,8 @@ function viewCobros(hayEjemplos){
   var st='';
   if(deuda>0)st+='<div class="strip bad"><span>Deuda vencida: <b class="num">'+fmt(deuda)+'</b> en '+plural(deudores,'alquiler','alquileres')+'</span></div>';
   if(ajs>0)st+='<button class="strip warn" data-act="tab" data-tab="ajustes"><span>'+(ajs===1?'1 actualización de precio para revisar':ajs+' actualizaciones de precio para revisar')+'</span>'+IC.arrow+'</button>';
+  var revs=all.filter(desfasada).length;
+  if(revs>0)st+='<button class="strip warn" data-act="tab" data-tab="ajustes"><span>'+(revs===1?'1 fecha de actualización para revisar':revs+' fechas de actualización para revisar')+'</span>'+IC.arrow+'</button>';
   if(hayEjemplos&&S.canWrite)st+='<div class="strip info"><span>Hay datos de ejemplo cargados para que veas cómo funciona.</span><button class="btn sm" data-act="borrar-ej">Borrar ejemplos</button></div>';
   if(st)html+='<div class="strips">'+st+'</div>';
   html+='<div class="list">'+list.map(function(a){return rowCobro(a,ym)}).join('')+'</div>';
@@ -573,7 +600,11 @@ function viewAjustes(){
   all.forEach(function(a){var x=ajuste(a);if(x.k==='none')sin.push(a);else if(ajusteUrgente(x))urg.push(a);else luego.push(a)});
   var byDate=function(a,b){return a.proxAct.localeCompare(b.proxAct)};
   urg.sort(byDate);luego.sort(byDate);
+  var porRevisar=all.filter(desfasada);
   var html='<p class="hint">Acá aparecen desde 30 días antes. Cuando faltan 10 días sale el cartel grande en las otras pantallas y el aviso en el calendario.</p>';
+  if(porRevisar.length)html+='<h2 class="sec"><span>Fechas para revisar</span><span>'+porRevisar.length+'</span></h2><div class="list">'+porRevisar.map(function(a){
+    return '<article class="card"><div class="strip warn"><span><b>'+esc(a.inquilino)+'</b>: se actualiza '+esc(cadaTxt(a))+', pero la próxima fecha cargada es el '+fmtDate(a.proxAct)+' ('+faltaTxt(a.proxAct).toLowerCase()+').</span></div>'+
+      (S.canWrite?'<div class="ract"><button class="btn primary sm" data-act="editar" data-id="'+esc(a.id)+'">Revisar fecha</button></div>':'')+'</article>'}).join('')+'</div>';
   if(urg.length)html+='<h2 class="sec"><span>Para actualizar</span><span>'+urg.length+'</span></h2><div class="list">'+urg.map(cardAjuste).join('')+'</div>';
   else html+='<div class="strips"><div class="strip info">No hay actualizaciones de precio para hacer en los próximos 30 días.</div></div>';
   if(luego.length)html+='<h2 class="sec"><span>Más adelante</span><span>'+luego.length+'</span></h2><div class="list">'+luego.map(cardAjuste).join('')+'</div>';
@@ -675,9 +706,26 @@ function hojaAjustar(a){
     '<p class="fnote">Escribí el porcentaje o el monto nuevo y el otro se calcula solo.</p><div class="prev" id="u-prev"></div>'+
     '<div class="grid2"><div><label for="u-desde">Rige desde</label><input id="u-desde" type="month" value="'+desde+'" placeholder="2026-10"></div>'+
     '<div><label for="u-prox">Próxima actualización</label><input id="u-prox" type="date" value="'+nextProx(a)+'"></div></div>'+
+    '<p class="fnote" id="u-prox-nota">'+esc(faltaTxt(nextProx(a)))+' · se actualiza '+esc(cadaTxt(a))+'. Cambiá la fecha si no corresponde.</p>'+
     '<div class="actions"><button class="btn primary" type="submit">Guardar nuevo precio</button><button class="btn" type="button" data-act="cerrar">Cancelar</button></div></form>';
 }
 
+function proxNotaHTML(prox,n,inicio,desde,a){
+  n=Number(n)||0;
+  if(!isDate(prox))return '<p class="fnote">Sin fecha no se avisa la actualización.</p>';
+  var h='<p class="fnote">'+esc(faltaTxt(prox))+'.</p>';
+  if(lejos(prox,n)){
+    var sug=proxSugerida(n,inicio,desde,a);
+    h+='<div class="strip warn" style="margin-top:8px"><span>Ojo: son más de '+n+(n===1?' mes':' meses')+', y el contrato se actualiza '+esc(cadaTxt({cadaMeses:n}))+'.</span></div>'+
+      ((sug&&sug!==prox&&!lejos(sug,n))?'<div class="actions" style="margin-top:8px"><button class="btn sm" type="button" data-act="prox-sug" data-fecha="'+sug+'">Poner '+fmtDate(sug)+'</button></div>':'');
+  }
+  return h;
+}
+function proxNota(){
+  var el=$('#c-prox-nota');if(!el)return;
+  var a=(sheet&&sheet.id)?M.alquileres.get(sheet.id):null;
+  el.innerHTML=proxNotaHTML($('#c-prox').value,$('#c-cada').value,$('#c-inicio').value,$('#c-desde').value,a);
+}
 function optsCada(v){
   return [[1,'Cada mes'],[2,'Cada 2 meses'],[3,'Cada 3 meses'],[4,'Cada 4 meses'],[6,'Cada 6 meses'],[12,'Cada 12 meses (anual)']].map(function(o){return '<option value="'+o[0]+'"'+(Number(v)===o[0]?' selected':'')+'>'+o[1]+'</option>'}).join('');
 }
@@ -687,6 +735,7 @@ function optsTipo(v){
 function hojaForm(a){
   var nuevo=!a,d=a||{dia:10,cadaMeses:6,tipoAjuste:'fijo',desde:nowYM()};
   var monto=a?montoActual(a):'';
+  if(nuevo)d.proxAct=proxSugerida(d.cadaMeses,'',d.desde,null);
   return '<h2 id="sheet-title">'+(nuevo?'Nuevo alquiler':'Editar contrato')+'</h2><p class="sub">'+(nuevo?'Completá lo que figura en el contrato.':'Para un aumento usá "Actualizar precio", así queda el historial.')+'</p>'+
     '<form id="f-form" data-new="'+(nuevo?1:0)+'">'+
     '<label for="c-inq">Inquilino</label><input id="c-inq" type="text" autocomplete="off" value="'+esc(d.inquilino)+'">'+
@@ -700,6 +749,7 @@ function hojaForm(a){
     '<label for="c-fin">Fin del contrato</label><input id="c-fin" type="date" value="'+esc(d.fin)+'">'+
     '<div class="grid2"><div><label for="c-cada">Se actualiza</label><select id="c-cada">'+optsCada(d.cadaMeses)+'</select></div>'+
     '<div><label for="c-prox">Próxima actualización</label><input id="c-prox" type="date" value="'+esc(d.proxAct)+'"></div></div>'+
+    '<div id="c-prox-nota">'+proxNotaHTML(d.proxAct,d.cadaMeses,d.inicio,desdeDe(d),a)+'</div>'+
     '<label for="c-tipo">Tipo de ajuste</label><select id="c-tipo">'+optsTipo(d.tipoAjuste)+'</select>'+
     '<div id="c-pct-wrap"'+(d.tipoAjuste==='fijo'?'':' hidden')+'><label for="c-pct">Porcentaje pactado (%)</label><input id="c-pct" inputmode="decimal" autocomplete="off" value="'+esc(d.pct)+'"></div>'+
     '<label for="c-notas">Notas</label><textarea id="c-notas">'+esc(d.notas)+'</textarea>'+
@@ -763,6 +813,7 @@ document.addEventListener('click',function(e){
   else if(act==='borrar-alq')borrarAlq(t);
   else if(act==='borrar-ej')borrarEjemplos();
   else if(act==='backup')guardarCopia();
+  else if(act==='prox-sug'){$('#c-prox').value=t.dataset.fecha;$('#c-prox').dataset.dirty='1';proxNota()}
   else if(act==='resp-activar')activarRespaldo($('#c-clave').value);
   else if(act==='resp-ahora'){
     if(lsg('conflicto')){
@@ -795,23 +846,23 @@ document.addEventListener('input',function(e){
     var nm=num($('#u-monto').value);
     pv.textContent=(isFinite(nm)&&act>0)?((nm>=act?'Sube ':'Baja ')+fmt(Math.abs(nm-act))+' por mes ('+(Math.round((nm/act-1)*1000)/10)+'%)'):'';
   }
-  if(id==='c-inicio'||id==='c-desde'||id==='c-cada'){autoProx()}
-  if(id==='c-prox')$('#c-prox').dataset.dirty='1';
+  if(id==='c-inicio'||id==='c-desde'||id==='c-cada'){autoProx(id)}
+  if(id==='c-prox'){$('#c-prox').dataset.dirty='1';proxNota()}
+  if(id==='u-prox'){var un=$('#u-prox-nota');if(un)un.textContent=faltaTxt($('#u-prox').value)}
 });
 document.addEventListener('change',function(e){
   if(e.target.id==='f-rest'&&e.target.files&&e.target.files[0]){recuperarCopia(e.target.files[0]);e.target.value=''}
   if(e.target.id==='c-tipo')$('#c-pct-wrap').hidden=e.target.value!=='fijo';
-  if(e.target.id==='c-cada'||e.target.id==='c-inicio'||e.target.id==='c-desde')autoProx();
+  if(e.target.id==='c-cada'||e.target.id==='c-inicio'||e.target.id==='c-desde')autoProx(e.target.id);
 });
-function autoProx(){
-  var p=$('#c-prox');if(!p||p.dataset.dirty==='1')return;
-  if(sheet&&sheet.id)return;
-  var base=$('#c-inicio').value,d=$('#c-desde').value;
-  if(!isDate(base))base=isYM(d)?d+'-01':'';
-  if(!base)return;
-  var n=Number($('#c-cada').value)||6,r=addMonthsISO(base,n),i=0;
-  while(daysBetween(todayISO(),r)<=0&&i++<120)r=addMonthsISO(r,n);
-  p.value=r;
+function autoProx(id){
+  var p=$('#c-prox');if(!p)return;
+  var a=(sheet&&sheet.id)?M.alquileres.get(sheet.id):null;
+  if(p.dataset.dirty!=='1'&&!(a&&id==='c-desde')){
+    var r=proxSugerida(Number($('#c-cada').value)||6,$('#c-inicio').value,$('#c-desde').value,a);
+    if(r)p.value=r;
+  }
+  proxNota();
 }
 
 async function guardarPago(){
