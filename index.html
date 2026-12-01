@@ -487,7 +487,32 @@ var IC={
 };
 
 /* ---------- pantallas ---------- */
-function render(){renderTop();renderMain();renderNav();if(sheet&&sheet.type==='detalle')renderSheet()}
+function render(){renderTop();renderMain();renderNav();if(sheet&&sheet.type==='detalle')renderSheet();atras()}
+
+/* ---------- botón "atrás" del teléfono ----------
+   Mientras haya algo para volver (una hoja abierta o una pestaña que no es Cobros) se deja una
+   entrada extra en el historial. Al tocar "atrás" el teléfono consume esa entrada y la app vuelve
+   un paso. En Cobros y sin nada abierto no hay entrada extra: ahí "atrás" sale de la app. */
+var tabHist=[],saltar=0;
+function hayAtras(){return !!sheet||tabHist.length>0||S.tab!=='cobros'}
+function atras(){
+  var puesta=false;
+  try{puesta=!!(history.state&&history.state.alq)}catch(e){return}
+  if(hayAtras()){if(!puesta){try{history.pushState({alq:1},'')}catch(e){}}}
+  else if(puesta&&!saltar){saltar++;try{history.back()}catch(e){saltar--}}
+}
+function irTab(k){
+  if(k===S.tab){window.scrollTo(0,0);return}
+  if(k==='cobros')tabHist=[];                       /* Cobros es la pantalla principal */
+  else{tabHist.push(S.tab);if(tabHist.length>12)tabHist.shift()}
+  S.tab=k;window.scrollTo(0,0);render();
+}
+window.addEventListener('popstate',function(){
+  if(saltar>0){saltar--;atras();return}
+  if(sheet)closeSheet();
+  else if(tabHist.length||S.tab!=='cobros'){S.tab=tabHist.length?tabHist.pop():'cobros';window.scrollTo(0,0);render()}
+  atras();
+});
 
 function renderTop(){
   var big=S.tab==='cobros',eyebrow,title,right='';
@@ -660,12 +685,13 @@ function viewContratos(){
 }
 
 /* ---------- hojas ---------- */
-function openSheet(s){sheet=s;$('#sheet').hidden=false;document.body.style.overflow='hidden';renderSheet();$('#panel').scrollTop=0;try{$('#panel').focus({preventScroll:true})}catch(e){}}
+function openSheet(s){sheet=s;$('#sheet').hidden=false;document.body.style.overflow='hidden';renderSheet();$('#panel').scrollTop=0;try{$('#panel').focus({preventScroll:true})}catch(e){}atras()}
 function closeSheet(){
   var back=sheet&&sheet.back;
   sheet=null;armed=null;
   if(back&&M.alquileres.get(back.id)){openSheet(back);return}
   $('#sheet').hidden=true;document.body.style.overflow='';$('#panel').innerHTML='';
+  atras();
 }
 function renderSheet(){
   if(!sheet)return;
@@ -796,7 +822,7 @@ document.addEventListener('click',function(e){
   if(e.target.id==='sheet'){closeSheet();return}
   var t=e.target.closest('[data-act]');if(!t)return;
   var act=t.dataset.act,id=t.dataset.id,ym=t.dataset.ym;
-  if(act==='tab'){S.tab=t.dataset.tab;window.scrollTo(0,0);render()}
+  if(act==='tab'){irTab(t.dataset.tab)}
   else if(act==='mes-prev'){S.month=ymAdd(S.month,-1);render()}
   else if(act==='mes-next'){S.month=ymAdd(S.month,1);render()}
   else if(act==='mes-hoy'){S.month=nowYM();render()}
